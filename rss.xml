@@ -6,6 +6,115 @@
     <link>https://lzh77.github.io/</link>
     <atom:link xmlns:atom="http://www.w3.org/2005/Atom" href="https://lzh77.github.io/rss.xml" rel="self" type="application/rss+xml"/>
     <item>
+      <title>用 Cloudflare Workers 给博客接入 GA4，结果把自己过滤了</title>
+      <link>https://lzh77.github.io/blog/cloudflare-workers-ga4/</link>
+      <guid isPermaLink="true">https://lzh77.github.io/blog/cloudflare-workers-ga4/</guid>
+      <pubDate>Wed, 23 Dec 2026 17:33:20 GMT</pubDate>
+      <category>blog</category>
+      <category>Cloudflare</category>
+      <category>GA4</category>
+      <description>凌晨一点多，我打开了自己六年前写的 《2020总结》 ，然后切到 Google Analytics 的实时概览，想看看自己。 没看到。 这个博客有没有其他人看，我不太确定。但我刚刚明明看了，怎么连我都没有？ 又开始折腾博客了 前段时间刚在 Welcome back 2026 里说，希望少折腾点博客，多写点东西。好在这次折腾完，确实多了一篇文章。 起因是看到了</description>
+      <content:encoded><![CDATA[<p>凌晨一点多，我打开了自己六年前写的<a href="https://lzh77.github.io/blog/2020-summary/">《2020总结》</a>，然后切到 Google Analytics 的实时概览，想看看自己。</p>
+<p>没看到。</p>
+<p>这个博客有没有其他人看，我不太确定。但我刚刚明明看了，怎么连我都没有？</p>
+<h2 id="又开始折腾博客了">又开始折腾博客了</h2>
+<p>前段时间刚在 <a href="https://lzh77.github.io/blog/welcome-back-2026/">Welcome back 2026</a> 里说，希望少折腾点博客，多写点东西。好在这次折腾完，确实多了一篇文章。</p>
+<p>起因是看到了 Sukka 在 2019 年写的<a href="https://blog.skk.moe/post/cloudflare-workers-cfga/">《使用 Cloudflare Workers 加速 Google Analytics》</a>。他在文章里提到：</p>
+<blockquote>
+<p>我并不是十分在意详细访问情况，但是基本的数据还是要收集的</p>
+</blockquote>
+<p>我也差不多。比如过了六年，还有没有人翻到我的年终总结？如果有，他是从哪儿点进来的？</p>
+<p>Sukka 的做法是自己写一小段 JS 收集数据，发给 Cloudflare Worker，再由 Worker 异步转发给 Google Analytics。我的博客放在 GitHub Pages 上，全是静态文件，正好不用为了这点事再养一台服务器。</p>
+<p>于是我打开了他的<a href="https://github.com/SukkaW/cloudflare-workers-async-google-analytics">原项目</a>，准备抄作业。看到配置里的 <code>UA-XXXXX-Y</code>，发现这份作业过期了。</p>
+<h2 id="从-ua-到-ga4">从 UA 到 GA4</h2>
+<p><a href="https://support.google.com/analytics/answer/11583528">旧版 Universal Analytics 已经停用</a>。现在拿到的网站衡量 ID 以 <code>G-</code> 开头，光把原来的 ID 换掉还不行，连上报的接口和数据格式都变了。</p>
+<p>我和 Codex 一起按这个思路重新写了一版，放在了 <a href="https://github.com/lzh77/cloudflare-workers-async-google-analytics-4">cloudflare-workers-async-google-analytics-4</a>。名字有点长，最后那个 4 很重要。</p>
+<p>浏览器把当前页面的地址、标题、来源站点等信息发给 Worker。Worker 校验来源，组装成 GA4 要的 JSON，再通过 <a href="https://developers.google.com/analytics/devguides/collection/protocol/ga4">Measurement Protocol</a> 发到 <code>/mp/collect</code>。这一步要用的 API Secret 存在 Cloudflare 的 Secret 里，浏览器拿不到。</p>
+<p>具体统计什么，我和 Sukka 的选择有点不同。他把浏览量和页面加载耗时等数据攒到 <code>window.onload</code> 一起发。我更想知道，一篇标着“约 5 分钟阅读”的文章，点进去以后能在前台待多久。</p>
+<p>拿刚才那篇年终总结举个例子。假设我打开文章，看了 20 秒，切到 GA4 看了半分钟报表，又切回来读了 10 秒，再切走。脚本会发出三次请求。</p>
+<table>
+<thead>
+<tr>
+<th>我的操作</th>
+<th>上报的事件</th>
+<th>记录的内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第一次看到文章</td>
+<td><code>page_view</code></td>
+<td>1 次浏览</td>
+</tr>
+<tr>
+<td>切到 GA4</td>
+<td><code>reading_time</code></td>
+<td>20 秒</td>
+</tr>
+<tr>
+<td>切回文章，读完再切走</td>
+<td><code>reading_time</code></td>
+<td>10 秒</td>
+</tr>
+</tbody>
+</table>
+<p>算下来，文章浏览了 1 次，页面可见 30 秒。中间看报表的半分钟不算。至于我把文章开着，自己跑去倒了杯水，这个脚本就无能为力了。</p>
+<h2 id="为什么连我都没有">为什么连我都没有</h2>
+<p>按上面的逻辑，我切到 GA4 看报表这个动作，恰好就应该触发一次 <code>reading_time</code>。</p>
+<p>结果两个事件都没有。去 Cloudflare 看了一下，那个时间点连一条 POST 请求都没看到。那就先别跟 Google 较劲了，看看我的浏览器到底发没发。</p>
+<p>用平时的 360 极速浏览器跑了一次检测，CDN 上的 JS 能加载，Worker 也能访问。还有一项结果是这样的：</p>
+<pre class="astro-code astro-code-themes vitesse-light vitesse-dark" style="--shiki-light:#393a34;--shiki-dark:#dbd7caee;--shiki-light-bg:#ffffff;--shiki-dark-bg:#121212; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="--shiki-light:#B07D48;--shiki-dark:#BD976A">navigator</span><span style="--shiki-light:#999999;--shiki-dark:#666666">.</span><span style="--shiki-light:#B07D48;--shiki-dark:#BD976A">doNotTrack</span><span style="--shiki-light:#A0ADA0;--shiki-dark:#758575DD"> // "1"</span></span></code></pre>
+<p>再去翻第一版脚本，入口处就有这么个判断，省略掉其他条件以后是这样：</p>
+<pre class="astro-code astro-code-themes vitesse-light vitesse-dark" style="--shiki-light:#393a34;--shiki-dark:#dbd7caee;--shiki-light-bg:#ffffff;--shiki-dark-bg:#121212; overflow-x: auto;" tabindex="0" data-language="js"><code><span class="line"><span style="--shiki-light:#1E754F;--shiki-dark:#4D9375">if</span><span style="--shiki-light:#999999;--shiki-dark:#666666"> (</span><span style="--shiki-light:#B07D48;--shiki-dark:#BD976A">navigator</span><span style="--shiki-light:#999999;--shiki-dark:#666666">.</span><span style="--shiki-light:#B07D48;--shiki-dark:#BD976A">doNotTrack</span><span style="--shiki-light:#AB5959;--shiki-dark:#CB7676"> ===</span><span style="--shiki-light:#B5695977;--shiki-dark:#C98A7D77"> "</span><span style="--shiki-light:#B56959;--shiki-dark:#C98A7D">1</span><span style="--shiki-light:#B5695977;--shiki-dark:#C98A7D77">"</span><span style="--shiki-light:#AB5959;--shiki-dark:#CB7676"> ||</span><span style="--shiki-light:#B07D48;--shiki-dark:#BD976A"> navigator</span><span style="--shiki-light:#999999;--shiki-dark:#666666">.</span><span style="--shiki-light:#B07D48;--shiki-dark:#BD976A">globalPrivacyControl</span><span style="--shiki-light:#999999;--shiki-dark:#666666">)</span><span style="--shiki-light:#1E754F;--shiki-dark:#4D9375"> return</span><span style="--shiki-light:#999999;--shiki-dark:#666666">;</span></span></code></pre>
+<p>好嘛。我在浏览器里开了 DNT（Do Not Track，请勿跟踪），自己写的统计脚本还挺听话。</p>
+<p>为了测一个博客，把日常用的浏览器全局设置改了，我觉得没必要。最后在 <a href="https://github.com/lzh77/cloudflare-workers-async-google-analytics-4/tree/v0.1.1">v0.1.1</a> 里加了一个开关。</p>
+<p>脚本默认尊重 DNT。<strong>本站显式设置了 <code>data-respect-dnt="false"</code>，所以只开启 DNT 的访客仍会被统计。</strong> 这个设置对大家都生效，包括我自己。如果浏览器发出了 GPC（全球隐私控制）信号，脚本仍会退出。访客标识是随机生成的，保存在浏览器的 localStorage 里，具体也写在了<a href="https://lzh77.github.io/about/">关于页面</a>。</p>
+<p>改完再用同一个浏览器打开同一篇文章，GA4 实时概览里终于有数据了。</p>
+<h2 id="顺手记一个容易误判的地方">顺手记一个容易误判的地方</h2>
+<p>排查时还发现，即使能在浏览器里看到 Worker 返回 <code>204</code>，也不能就此宣布大功告成。我在 Worker 里用了 <code>ctx.waitUntil()</code>，交给它去转发，浏览器这边就可以先收到响应了。至于 Google 收没收到，这时候还不知道。</p>
+<p>拿两种事件去跑 <a href="https://developers.google.com/analytics/devguides/collection/protocol/ga4/validating-events">Google 的严格校验</a>，又查出了两个问题。直接拿 UUID 当 <code>client_id</code>，校验器要求改成两段数字用点隔开的格式。改完以后，它又提示设备信息缺少 <code>model</code>。于是我在 Worker 里把 UUID 的首尾各 8 位十六进制数分别转成十进制，设备型号拿不到就填 <code>(not set)</code>。两种事件这才都通过了校验。</p>
+<p>这两个问题跟浏览器没发请求是两回事。校验接口也不检查 API Secret，测试事件不会进报表。最后还是得打开一篇文章，去实时概览里看一眼。</p>
+<h2 id="如果你也想试试">如果你也想试试</h2>
+<p>在 GA4 的网站数据流里创建 Measurement Protocol API 密钥，把仓库里的 <a href="https://github.com/lzh77/cloudflare-workers-async-google-analytics-4/blob/v0.1.1/worker.js">worker.js</a> 部署到自己的 Cloudflare Worker，配好三个变量。</p>
+<table>
+<thead>
+<tr>
+<th>变量</th>
+<th>类型</th>
+<th>填什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ALLOWED_ORIGIN</code></td>
+<td>Text</td>
+<td>网站来源，例如 <code>https://www.example.com</code>，末尾不加斜杠</td>
+</tr>
+<tr>
+<td><code>GA_MEASUREMENT_ID</code></td>
+<td>Text</td>
+<td>网站数据流的衡量 ID，例如 <code>G-XXXXXXXXXX</code></td>
+</tr>
+<tr>
+<td><code>GA_API_SECRET</code></td>
+<td>Secret</td>
+<td>刚刚创建的密钥</td>
+</tr>
+</tbody>
+</table>
+<p>然后在网页里引入一次脚本，换掉下面两个示例域名就行。这个例子保留了默认的 DNT 行为。</p>
+<pre class="astro-code astro-code-themes vitesse-light vitesse-dark" style="--shiki-light:#393a34;--shiki-dark:#dbd7caee;--shiki-light-bg:#ffffff;--shiki-dark-bg:#121212; overflow-x: auto;" tabindex="0" data-language="html"><code><span class="line"><span style="--shiki-light:#999999;--shiki-dark:#666666">&lt;</span><span style="--shiki-light:#1E754F;--shiki-dark:#4D9375">script</span></span>
+<span class="line"><span style="--shiki-light:#B07D48;--shiki-dark:#BD976A">  defer</span></span>
+<span class="line"><span style="--shiki-light:#B07D48;--shiki-dark:#BD976A">  src</span><span style="--shiki-light:#999999;--shiki-dark:#666666">=</span><span style="--shiki-light:#B5695977;--shiki-dark:#C98A7D77">"</span><span style="--shiki-light:#B56959;--shiki-dark:#C98A7D">https://cdn.jsdelivr.net/gh/lzh77/cloudflare-workers-async-google-analytics-4@v0.1.1/cfga4.min.js</span><span style="--shiki-light:#B5695977;--shiki-dark:#C98A7D77">"</span></span>
+<span class="line"><span style="--shiki-light:#B07D48;--shiki-dark:#BD976A">  data-endpoint</span><span style="--shiki-light:#999999;--shiki-dark:#666666">=</span><span style="--shiki-light:#B5695977;--shiki-dark:#C98A7D77">"</span><span style="--shiki-light:#B56959;--shiki-dark:#C98A7D">https://stats.example.com/</span><span style="--shiki-light:#B5695977;--shiki-dark:#C98A7D77">"</span></span>
+<span class="line"><span style="--shiki-light:#B07D48;--shiki-dark:#BD976A">  data-origin</span><span style="--shiki-light:#999999;--shiki-dark:#666666">=</span><span style="--shiki-light:#B5695977;--shiki-dark:#C98A7D77">"</span><span style="--shiki-light:#B56959;--shiki-dark:#C98A7D">https://www.example.com</span><span style="--shiki-light:#B5695977;--shiki-dark:#C98A7D77">"</span></span>
+<span class="line"><span style="--shiki-light:#999999;--shiki-dark:#666666">&gt;&lt;/</span><span style="--shiki-light:#1E754F;--shiki-dark:#4D9375">script</span><span style="--shiki-light:#999999;--shiki-dark:#666666">&gt;</span></span></code></pre>
+<p>这一版 JS 压缩后 1,449 字节，本地用 gzip 再压一下是 822 字节。代价也有，单靠 Measurement Protocol 能拿到的报表有限，尤其是会话和来源归因。想看完整的营销转化数据，建议先看看 <a href="https://developers.google.com/analytics/devguides/collection/protocol/ga4">Google 对这套用法的说明</a>。</p>
+<p>折腾到最后，六年前那篇年终总结还有没有别人看，暂时不知道。</p>
+<p>至少今天多了我这一个读者。</p>
+]]></content:encoded>
+    </item>
+    <item>
       <title>我妈让我把网上那家店也关了</title>
       <link>https://lzh77.github.io/blog/back-in-a-minute/</link>
       <guid isPermaLink="true">https://lzh77.github.io/blog/back-in-a-minute/</guid>
